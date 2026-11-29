@@ -79,6 +79,9 @@ func NewClient(ctx context.Context, conf *DeviceConfig) (*Handler, error) {
 			return nil, errors.New("peer without endpoint")
 		}
 	}
+	if err := validateTemplates(conf.Parameters); err != nil {
+		return nil, err
+	}
 
 	localAddresses := make([]netip.Addr, 0, len(conf.Endpoint))
 	for _, localaddress := range conf.Endpoint {
