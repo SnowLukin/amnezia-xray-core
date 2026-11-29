@@ -80,6 +80,9 @@ func NewClient(ctx context.Context, conf *DeviceConfig) (proxy.Outbound, error) 
 			return nil, errors.New("peer without endpoint")
 		}
 	}
+	if err := validateTemplates(conf.Parameters); err != nil {
+		return nil, err
+	}
 
 	localAddresses := make([]netip.Addr, 0, len(conf.Endpoint))
 	for _, localaddress := range conf.Endpoint {
@@ -322,7 +325,7 @@ func (h *Handler) Process(ctx context.Context, link *transport.Link, dialer inte
 			conn, err = h.tnet.DialContext(timeoutCtx, "tcp", ob.Target.NetAddr())
 			timeoutCancel()
 		} else {
-			conn, err = h.tnet.Dial("tcp", ob.Target.NetAddr())
+			conn, err = h.tnet.DialContext(ctx, "tcp", ob.Target.NetAddr())
 		}
 		if err != nil {
 			return errors.New("failed to create TCP connection").Base(err)
@@ -331,7 +334,7 @@ func (h *Handler) Process(ctx context.Context, link *transport.Link, dialer inte
 		reader = buf.NewReader(conn)
 		writer = buf.NewWriter(conn)
 	case net.Network_UDP:
-		conn, err := h.tnet.Dial("udp", ob.Target.NetAddr())
+		conn, err := h.tnet.DialContext(ctx, "udp", ob.Target.NetAddr())
 		if err != nil {
 			return errors.New("failed to create UDP connection").Base(err)
 		}
