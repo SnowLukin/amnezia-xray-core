@@ -71,10 +71,18 @@ func (measureTarget) HandleConnection(conn net.Conn, dest net.Destination) {
 	}
 }
 
-// measureStackOf returns the stack of the outbound of oh, or nil.
+// measureStackOf returns the stack of the outbound of oh, or nil before its first connection.
 func measureStackOf(oh outbound.Handler) measureStack {
-	h, ok := oh.(proxy.GetOutbound).GetOutbound().(*Handler)
-	if !ok {
+	var h *Handler
+	switch o := oh.(proxy.GetOutbound).GetOutbound().(type) {
+	case *Handler:
+		h = o
+	case *lazyClient:
+		o.mu.Lock()
+		h = o.h
+		o.mu.Unlock()
+	}
+	if h == nil {
 		return nil
 	}
 	h.mu.Lock()
