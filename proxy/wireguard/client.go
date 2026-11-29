@@ -27,6 +27,7 @@ import (
 	"github.com/xtls/xray-core/features/dns"
 	"github.com/xtls/xray-core/features/policy"
 	"github.com/xtls/xray-core/features/stats"
+	"github.com/xtls/xray-core/proxy"
 	"github.com/xtls/xray-core/transport"
 	"github.com/xtls/xray-core/transport/internet"
 )
@@ -42,7 +43,7 @@ type Handler struct {
 	mu    sync.Mutex
 }
 
-func NewClient(ctx context.Context, conf *DeviceConfig) (*Handler, error) {
+func NewClient(ctx context.Context, conf *DeviceConfig) (proxy.Outbound, error) {
 	v := core.MustFromContext(ctx)
 	p := v.GetFeature(policy.ManagerType()).(policy.Manager)
 	d := v.GetFeature(dns.ClientType()).(dns.Client)
@@ -108,19 +109,29 @@ func NewClient(ctx context.Context, conf *DeviceConfig) (*Handler, error) {
 	if err != nil {
 		errors.LogWarningInner(context.Background(), err, "Failed to check kernel TUN support")
 	}
-	var tun tun.Device
-	var tnet *Net
 	if !conf.NoKernelTun && kernelTunSupported {
 		errors.LogWarning(context.Background(), "Using kernel TUN")
-		tun, tnet, err = createKernelTun(localAddresses, dnses, int(conf.Mtu))
-	} else {
-		errors.LogWarning(context.Background(), "Using built-in TCP/IP stack")
-		tun, tnet, err = CreateNetTUN(localAddresses, dnses, int(conf.Mtu), nil)
+		tun, tnet, err := createKernelTun(localAddresses, dnses, int(conf.Mtu))
+		if err != nil {
+			return nil, err
+		}
+		return newHandler(conf, p, d, streamSettings, uplinkCounter, downlinkCounter, tun, tnet), nil
 	}
-	if err != nil {
-		return nil, err
-	}
+	errors.LogWarning(context.Background(), "Using built-in TCP/IP stack")
+	return &lazyClient{create: func() (*Handler, error) {
+		tun, tnet, err := CreateNetTUN(localAddresses, dnses, int(conf.Mtu), nil)
+		if err != nil {
+			return nil, err
+		}
+		return newHandler(conf, p, d, streamSettings, uplinkCounter, downlinkCounter, tun, tnet), nil
+	}}, nil
+}
 
+// newHandler creates the device of an outbound on tun. The device stays down
+// until the first connection configures it.
+func newHandler(conf *DeviceConfig, p policy.Manager, d dns.Client, streamSettings *internet.MemoryStreamConfig,
+	uplinkCounter, downlinkCounter stats.Counter, tun tun.Device, tnet *Net,
+) *Handler {
 	blockup := newblockup(tun)
 	bind := &bind{}
 	logger := &device.Logger{
@@ -185,7 +196,7 @@ func NewClient(ctx context.Context, conf *DeviceConfig) (*Handler, error) {
 		bind:  bind,
 		dev:   dev,
 		ipc:   clientIPC(conf),
-	}, nil
+	}
 }
 
 // clientIPC is the IPC config of the device of an outbound.
