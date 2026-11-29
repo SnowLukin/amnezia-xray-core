@@ -358,6 +358,14 @@ func (tnet *Net) exchange(ctx context.Context, server netip.Addr, q dnsmessage.Q
 	}
 
 	for _, useUDP := range []bool{true, false} {
+		// A lookup that was given up sends nothing more: the callers try
+		// every server twice, and each query goes into the tunnel.
+		if err := ctx.Err(); err == context.DeadlineExceeded {
+			// as the read below fails at the deadline
+			return dnsmessage.Parser{}, dnsmessage.Header{}, &net.OpError{Op: "read", Err: os.ErrDeadlineExceeded}
+		} else if err != nil {
+			return dnsmessage.Parser{}, dnsmessage.Header{}, errCanceled
+		}
 		ctx, cancel := context.WithDeadline(ctx, time.Now().Add(timeout))
 		defer cancel()
 

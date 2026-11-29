@@ -10,6 +10,7 @@ import (
 	gonet "net"
 	"net/netip"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -306,5 +307,52 @@ func TestNetTUNWritePacket(t *testing.T) {
 	}
 	if err := <-dialed; err == nil {
 		t.Fatal("a connection through a closed device")
+	}
+}
+
+// TestLookupSendsNothingOnceCanceled resolves a name through a DNS server that never answers and gives the lookup
+// up after its first query: nothing more goes into the tunnel, where it would try every server twice.
+func TestLookupSendsNothingOnceCanceled(t *testing.T) {
+	servers := []netip.Addr{netip.MustParseAddr("10.66.0.53"), netip.MustParseAddr("10.66.0.54")}
+	dev, tnet, err := CreateNetTUN([]netip.Addr{netip.MustParseAddr("10.66.0.2")}, servers, 1420, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+	var queries atomic.Int32
+	first := make(chan struct{})
+	go func() {
+		b := make([]byte, 2048)
+		for {
+			if _, err := dev.Read([][]byte{b}, make([]int, 1), 0); err != nil {
+				return
+			}
+			if queries.Add(1) == 1 {
+				close(first)
+			}
+		}
+	}()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := tnet.LookupContextHost(ctx, "example.com")
+		done <- err
+	}()
+	<-first
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("a lookup without an answer resolved")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the lookup goes on after it was given up")
+	}
+	sent := queries.Load()
+	time.Sleep(200 * time.Millisecond)
+	// A and AAAA each sent their first query, before the cancel.
+	if n := queries.Load(); n > 2 || n != sent {
+		t.Fatalf("%d packets went into the tunnel, want the 2 first queries", n)
 	}
 }
